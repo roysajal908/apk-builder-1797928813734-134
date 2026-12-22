@@ -1,0 +1,29 @@
+{
+  "appId": "com.aistudio.app",
+  "appName": "My AI App",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 2000,
+      "launchAutoHide": true,
+      "androidSplashResourceName": "splash",
+      "androidScaleType": "CENTER_CROP"
+    },
+    "StatusBar": {
+      "overlaysWebView": true
+    }
+  },
+  "server": {
+    "url": "https://ais-pre-pvkbi5rud2t3iepiz3zgdr-210298108505.asia-southeast1.run.app/app",
+    "cleartext": true,
+    "allowNavigation": [
+      "*"
+    ]
+  }
+}
