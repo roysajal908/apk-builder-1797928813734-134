@@ -1,0 +1,393 @@
+name: Build Android APK and AAB
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: package.json
+
+      - name: Setup Android SDK Licenses
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses" || true
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$ANDROID_HOME/licenses/android-sdk-license" || true
+          echo "84831b9409646a2a09c3757ff745582f3c05c088" >> "$ANDROID_HOME/licenses/android-sdk-license" || true
+          echo "d56f5187479451eabf01fb78af6dfcb131a6481e" >> "$ANDROID_HOME/licenses/android-sdk-license" || true
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$ANDROID_HOME/licenses/android-sdk-preview-license" || true
+          echo "84831b9409646a2a09c3757ff745582f3c05c088" >> "$ANDROID_HOME/licenses/android-sdk-preview-license" || true
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses 2>/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" 2>/dev/null || true
+          fi
+
+      - name: Setup Workspace
+        run: |
+          mkdir -p www
+          if [ ! -f "www/index.html" ]; then
+            echo "<!DOCTYPE html><html><body>App running!</body></html>" > www/index.html
+          fi
+          if [ -f "source.zip" ]; then
+            unzip -o source.zip -d app_source
+            SRC_DIR="app_source"
+            if [ ! -f "$SRC_DIR/package.json" ] && [ ! -f "$SRC_DIR/index.html" ]; then
+              SUB_PKG=$(find app_source -maxdepth 2 -name "package.json" -print -quit)
+              SUB_IDX=$(find app_source -maxdepth 2 -name "index.html" -print -quit)
+              if [ -n "$SUB_PKG" ]; then
+                SRC_DIR=$(dirname "$SUB_PKG")
+              elif [ -n "$SUB_IDX" ]; then
+                SRC_DIR=$(dirname "$SUB_IDX")
+              fi
+            fi
+            if [ -f "$SRC_DIR/package.json" ]; then
+              cd "$SRC_DIR"
+              if [ -f "package-lock.json" ]; then npm ci; else npm install --legacy-peer-deps; fi
+              npm run build
+              cd - >/dev/null
+              if [ -d "$SRC_DIR/dist" ]; then cp -r "$SRC_DIR/dist/"* www/; fi
+              if [ -d "$SRC_DIR/build" ]; then cp -r "$SRC_DIR/build/"* www/; fi
+            else
+              cp -r "$SRC_DIR/"* www/
+            fi
+          fi
+          
+          if [ -f ".env" ]; then
+            cp .env www/
+          fi
+
+      - name: Initialize Capacitor
+        run: |
+          rm -f package-lock.json
+          npm install --legacy-peer-deps
+          npm ls @capacitor/core @capacitor/cli @capacitor/android || true
+          npx cap --version
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Setup Android Build Features
+        run: |
+          node configure_android.cjs "TXkgQUkgQXBw" "ICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uSU5URVJORVQiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLkFDQ0VTU19ORVRXT1JLX1NUQVRFIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5BQ0NFU1NfV0lGSV9TVEFURSIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uQ0FNRVJBIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5BQ0NFU1NfQ09BUlNFX0xPQ0FUSU9OIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5BQ0NFU1NfRklORV9MT0NBVElPTiIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uUkVDT1JEX0FVRElPIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5SRUFEX0VYVEVSTkFMX1NUT1JBR0UiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLldSSVRFX0VYVEVSTkFMX1NUT1JBR0UiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLkJMVUVUT09USCIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uQkxVRVRPT1RIX0FETUlOIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5CTFVFVE9PVEhfU0NBTiIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uQkxVRVRPT1RIX0NPTk5FQ1QiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLkJMVUVUT09USF9BRFZFUlRJU0UiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLkFDQ0VTU19GSU5FX0xPQ0FUSU9OIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5BQ0NFU1NfQ09BUlNFX0xPQ0FUSU9OIiAvPgogICAgPHVzZXMtZmVhdHVyZSBhbmRyb2lkOm5hbWU9ImFuZHJvaWQuaGFyZHdhcmUuYmx1ZXRvb3RoIiBhbmRyb2lkOnJlcXVpcmVkPSJmYWxzZSIgLz4KICAgIDx1c2VzLWZlYXR1cmUgYW5kcm9pZDpuYW1lPSJhbmRyb2lkLmhhcmR3YXJlLmJsdWV0b290aF9sZSIgYW5kcm9pZDpyZXF1aXJlZD0iZmFsc2UiIC8+CiAgICA8dXNlcy1wZXJtaXNzaW9uIGFuZHJvaWQ6bmFtZT0iYW5kcm9pZC5wZXJtaXNzaW9uLlBPU1RfTk9USUZJQ0FUSU9OUyIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uVklCUkFURSIgLz4KICAgIDx1c2VzLXBlcm1pc3Npb24gYW5kcm9pZDpuYW1lPSJhbmRyb2lkLnBlcm1pc3Npb24uV0FLRV9MT0NLIiAvPgogICAgPHVzZXMtcGVybWlzc2lvbiBhbmRyb2lkOm5hbWU9ImFuZHJvaWQucGVybWlzc2lvbi5SRUNFSVZFX0JPT1RfQ09NUExFVEVEIiAvPgo=" "5" "1.0.0" "com.aistudio.app" "eyJkZWVwTGlua1NjaGVtZSI6IiIsInNjcmVlbk9yaWVudGF0aW9uIjoidW5zcGVjaWZpZWQiLCJlbmFibGVQdWxsVG9SZWZyZXNoIjp0cnVlLCJlbmFibGVCYWNrQnV0dG9uIjp0cnVlLCJlbmFibGVPZmZsaW5lU2NyZWVuIjp0cnVlLCJlbmFibGVEb3dubG9hZE1hbmFnZXIiOnRydWUsImVuYWJsZUVkZ2VUb0VkZ2UiOnRydWUsImVuYWJsZU5vdGlmaWNhdGlvbnMiOnRydWUsImVuYWJsZUhhcHRpY3MiOnRydWUsImVuYWJsZUtleWJvYXJkUmVzaXplIjp0cnVlLCJhcHBIb3N0IjoiYWlzLXByZS1wdmtiaTVydWQydDNpZXBpejN6Z2RyLTIxMDI5ODEwODUwNS5hc2lhLXNvdXRoZWFzdDEucnVuLmFwcCIsImtleXN0b3JlU3RvcmVQYXNzd29yZCI6IiIsImtleXN0b3JlS2V5QWxpYXMiOiIiLCJrZXlzdG9yZUtleVBhc3N3b3JkIjoiIn0=" || true
+
+          # Resolve Keystore Credentials (custom from options if provided, otherwise defaults)
+          eval "$(node - "eyJkZWVwTGlua1NjaGVtZSI6IiIsInNjcmVlbk9yaWVudGF0aW9uIjoidW5zcGVjaWZpZWQiLCJlbmFibGVQdWxsVG9SZWZyZXNoIjp0cnVlLCJlbmFibGVCYWNrQnV0dG9uIjp0cnVlLCJlbmFibGVPZmZsaW5lU2NyZWVuIjp0cnVlLCJlbmFibGVEb3dubG9hZE1hbmFnZXIiOnRydWUsImVuYWJsZUVkZ2VUb0VkZ2UiOnRydWUsImVuYWJsZU5vdGlmaWNhdGlvbnMiOnRydWUsImVuYWJsZUhhcHRpY3MiOnRydWUsImVuYWJsZUtleWJvYXJkUmVzaXplIjp0cnVlLCJhcHBIb3N0IjoiYWlzLXByZS1wdmtiaTVydWQydDNpZXBpejN6Z2RyLTIxMDI5ODEwODUwNS5hc2lhLXNvdXRoZWFzdDEucnVuLmFwcCIsImtleXN0b3JlU3RvcmVQYXNzd29yZCI6IiIsImtleXN0b3JlS2V5QWxpYXMiOiIiLCJrZXlzdG9yZUtleVBhc3N3b3JkIjoiIn0=" <<'KS_NODE_EOF'
+          const fs = require('fs');
+          let opts = {};
+          try {
+            const raw = process.argv[2];
+            if (raw) opts = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+          } catch {}
+          const clean = (v) => String(v || '').replace(/[\r\n]/g, '');
+          const sp = clean(opts.keystoreStorePassword) || 'android123';
+          const al = clean(opts.keystoreKeyAlias) || 'myalias';
+          const kp = clean(opts.keystoreKeyPassword) || sp;
+          const shQ = (v) => "'" + v.replace(/'/g, "'\\''") + "'";
+          if (sp !== 'android123') console.log('echo ' + shQ('::add-mask::' + sp));
+          if (kp !== 'android123' && kp !== sp) console.log('echo ' + shQ('::add-mask::' + kp));
+          console.log('export KS_STORE_PASS=' + shQ(sp));
+          console.log('export KS_KEY_ALIAS=' + shQ(al));
+          console.log('export KS_KEY_PASS=' + shQ(kp));
+          const envPath = process.env.GITHUB_ENV;
+          if (envPath) {
+            const writeEnv = (k, v) => {
+              const delim = 'KS_EOF_' + k + '_' + Math.random().toString(36).slice(2);
+              fs.appendFileSync(envPath, k + '<<' + delim + '\n' + v + '\n' + delim + '\n');
+            };
+            writeEnv('KS_STORE_PASS', sp);
+            writeEnv('KS_KEY_ALIAS', al);
+            writeEnv('KS_KEY_PASS', kp);
+          }
+          KS_NODE_EOF
+          )"
+
+          # Setup Keystore
+          if [ -f "existing.keystore" ]; then
+            cp existing.keystore release.keystore
+            echo "✓ Using existing.keystore for update-compatible signing"
+            if ! keytool -list -keystore release.keystore -storepass:env KS_STORE_PASS -alias "$KS_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "CRITICAL: existing.keystore could not be unlocked with the provided Store Password / Key Alias (alias: $KS_KEY_ALIAS)."
+              exit 1
+            fi
+            touch .using_existing_keystore
+          else
+            keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 -alias "$KS_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AI, OU=AI, O=AI, L=US, S=US, C=US" -storepass:env KS_STORE_PASS -keypass:env KS_KEY_PASS
+            cp release.keystore existing.keystore
+          fi
+          
+          # Copy Keystore to Android locations
+          cp release.keystore android/release.keystore
+          cp release.keystore android/app/release.keystore
+
+      - name: Generate App Icons
+        run: |
+          ensure_png() {
+            local src="$1"
+            [ -f "$src" ] || return 1
+            if node -e "const fs=require('fs'),b=fs.readFileSync(process.argv[1]);process.exit(b.length>=8&&b[0]===0x89&&b[1]===0x50&&b[2]===0x4E&&b[3]===0x47?0:1)" "$src"; then
+              return 0
+            fi
+            if command -v convert >/dev/null 2>&1; then
+              convert "$src" "png32:$src.tmp.png" && mv "$src.tmp.png" "$src" && return 0
+            fi
+            if command -v ffmpeg >/dev/null 2>&1; then
+              ffmpeg -y -i "$src" "$src.tmp.png" >/dev/null 2>&1 && mv "$src.tmp.png" "$src" && return 0
+            fi
+            rm -f "$src.tmp.png"
+            return 1
+          }
+          if [ -f "assets/icon.png" ] && ensure_png "assets/icon.png"; then
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26 || true
+            for d in android/app/src/main/res/mipmap-*; do
+              case "$d" in
+                *anydpi*) continue ;;
+              esac
+              if [ -d "$d" ]; then
+                cp -f assets/icon.png "$d/ic_launcher.png" || true
+                cp -f assets/icon.png "$d/ic_launcher_round.png" || true
+                cp -f assets/icon.png "$d/ic_launcher_foreground.png" || true
+              fi
+            done
+          fi
+          mkdir -p android/app/src/main/res/drawable || true
+          rm -f android/app/src/main/res/drawable/ic_notification.png || true
+          cat << 'EOF' > android/app/src/main/res/drawable/ic_notification.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFFFF"
+                  android:pathData="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2zM18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z" />
+          </vector>
+          EOF
+          if [ -f "assets/splash.png" ] && ensure_png "assets/splash.png"; then
+            mkdir -p android/app/src/main/res/drawable || true
+            cp -f assets/splash.png android/app/src/main/res/drawable/splash.png || true
+            for d in android/app/src/main/res/drawable*; do
+              if [ -d "$d" ] && [ -f "$d/splash.png" ]; then
+                cp -f assets/splash.png "$d/splash.png" || true
+              fi
+            done
+          fi
+
+      - name: Compile Android APK
+        working-directory: ./android
+        run: |
+          chmod +x ./gradlew
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          echo "sdk.dir=$ANDROID_HOME" > app/local.properties
+
+          ARTIFACT_BASE="My-AI-App-v1.0.0"
+          APK_NAME="${ARTIFACT_BASE}.apk"
+          AAB_NAME="${ARTIFACT_BASE}.aab"
+
+          rm -rf ../build-output
+          mkdir -p ../build-output
+
+          BUILD_VARIANT="release"
+          echo "=== Step 1: Building Android Release APK ==="
+          ./gradlew assembleRelease --no-daemon --stacktrace || {
+            if [ -f "../.using_existing_keystore" ]; then
+              echo "CRITICAL: assembleRelease failed while using existing.keystore. Refusing debug fallback because a debuggable APK cannot update a release install."
+              exit 1
+            fi
+            echo "assembleRelease failed, building assembleDebug as fallback..."
+            BUILD_VARIANT="debug-fallback"
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          }
+
+          echo "=== Step 2: Locating, Zipaligning & Signing APK (v1, v2, v3) ==="
+          RAW_APK=""
+          if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            RAW_APK="app/build/outputs/apk/release/app-release.apk"
+          elif [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+            RAW_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          elif [ -f "app/build/outputs/apk/debug/app-debug.apk" ]; then
+            RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          else
+            RAW_APK=$(find app/build/outputs -type f -name "*.apk" | head -n 1)
+          fi
+
+          if [ -z "$RAW_APK" ] || [ ! -f "$RAW_APK" ]; then
+            echo "CRITICAL: No APK file was generated by Gradle."
+            exit 1
+          fi
+          echo "Found raw APK: $RAW_APK"
+
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            BUILD_TOOLS_DIR="/usr/local/lib/android/sdk/build-tools/34.0.0"
+          fi
+          echo "Android Build Tools: $BUILD_TOOLS_DIR"
+
+          KEYSTORE_PATH="../release.keystore"
+          if [ ! -f "$KEYSTORE_PATH" ]; then
+            KEYSTORE_PATH="release.keystore"
+          fi
+          if [ ! -f "$KEYSTORE_PATH" ]; then
+            echo "CRITICAL: release.keystore not found."
+            exit 1
+          fi
+
+          TMP_ALIGNED="../.tmp-aligned.apk"
+          rm -f "$TMP_ALIGNED"
+          echo "Running zipalign on $RAW_APK -> $TMP_ALIGNED..."
+          "$BUILD_TOOLS_DIR/zipalign" -v -f -p 4 "$RAW_APK" "$TMP_ALIGNED" || cp "$RAW_APK" "$TMP_ALIGNED"
+
+          echo "Signing APK with apksigner (v1, v2, v3 schemes)..."
+          KS_STORE_PASS="${KS_STORE_PASS:-android123}" \
+          KS_KEY_PASS="${KS_KEY_PASS:-${KS_STORE_PASS:-android123}}" \
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass env:KS_STORE_PASS \
+            --key-pass env:KS_KEY_PASS \
+            --ks-key-alias "${KS_KEY_ALIAS:-myalias}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled false \
+            --out "../build-output/${APK_NAME}" \
+            "$TMP_ALIGNED"
+          rm -f "$TMP_ALIGNED" "../build-output/"*.idsig
+
+          echo "Verifying APK signature..."
+          APK_VERIFY_STATUS="FAILED"
+          if "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "../build-output/${APK_NAME}"; then
+            APK_VERIFY_STATUS="VERIFIED"
+          else
+            echo "CRITICAL: Signed APK verification failed."
+            exit 1
+          fi
+
+          echo "APK successfully built, signed & verified: ../build-output/${APK_NAME}"
+          ls -la "../build-output/${APK_NAME}"
+
+          echo "=== Step 3: Compiling & Verifying Signed Android App Bundle (AAB) ==="
+          AAB_STATUS="MISSING"
+          AAB_VERIFY_STATUS="NOT_BUILT"
+          if ./gradlew bundleRelease --no-daemon --stacktrace; then
+            if [ -f "app/build/outputs/bundle/release/app-release.aab" ]; then
+              cp -f "app/build/outputs/bundle/release/app-release.aab" "../build-output/${AAB_NAME}"
+              AAB_STATUS="BUILT"
+              if jarsigner -verify -certs "../build-output/${AAB_NAME}" >/dev/null 2>&1; then
+                AAB_VERIFY_STATUS="VERIFIED"
+              else
+                echo "AAB not yet signed by Gradle; signing with jarsigner..."
+                KS_STORE_PASS="${KS_STORE_PASS:-android123}" \
+                KS_KEY_PASS="${KS_KEY_PASS:-${KS_STORE_PASS:-android123}}" \
+                jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
+                  -keystore "$KEYSTORE_PATH" \
+                  -storepass:env KS_STORE_PASS \
+                  -keypass:env KS_KEY_PASS \
+                  "../build-output/${AAB_NAME}" "${KS_KEY_ALIAS:-myalias}"
+                if jarsigner -verify -certs "../build-output/${AAB_NAME}" >/dev/null 2>&1; then
+                  AAB_VERIFY_STATUS="VERIFIED"
+                else
+                  AAB_VERIFY_STATUS="FAILED"
+                fi
+              fi
+            fi
+          else
+            echo "AAB generation failed; continuing with verified APK."
+            AAB_STATUS="FAILED"
+          fi
+
+          echo "=== Step 4: Exporting Keystore & Authentic Build Metadata ==="
+          cp -f "$KEYSTORE_PATH" ../build-output/release.keystore
+
+          CERT_SHA256=$(KS_STORE_PASS="${KS_STORE_PASS:-android123}" keytool -list -v -keystore "$KEYSTORE_PATH" -storepass:env KS_STORE_PASS -alias "${KS_KEY_ALIAS:-myalias}" 2>/dev/null | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//')
+          APK_BADGING=""
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            APK_BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "../build-output/${APK_NAME}" 2>/dev/null | grep -m 1 "^package:")
+          elif [ -x "$BUILD_TOOLS_DIR/aapt" ]; then
+            APK_BADGING=$("$BUILD_TOOLS_DIR/aapt" dump badging "../build-output/${APK_NAME}" 2>/dev/null | grep -m 1 "^package:")
+          fi
+          APK_SIZE=$(stat -c%s "../build-output/${APK_NAME}" 2>/dev/null || wc -c < "../build-output/${APK_NAME}")
+          APK_SHA256=$(sha256sum "../build-output/${APK_NAME}" | awk '{print $1}')
+
+          if [ -f "../build-output/${AAB_NAME}" ]; then
+            AAB_SIZE=$(stat -c%s "../build-output/${AAB_NAME}" 2>/dev/null || wc -c < "../build-output/${AAB_NAME}")
+            AAB_SHA256=$(sha256sum "../build-output/${AAB_NAME}" | awk '{print $1}')
+          else
+            AAB_SIZE="0"
+            AAB_SHA256="N/A"
+          fi
+
+          {
+            echo "=========================================="
+            echo "Authentic Android Build Report"
+            echo "=========================================="
+            echo "App Name: My AI App"
+            echo "Package ID: com.aistudio.app"
+            echo "Version Name: 1.0.0"
+            echo "Version Code: 5"
+            echo "APK Badging: ${APK_BADGING:-N/A}"
+            echo "Build Variant: ${BUILD_VARIANT}"
+            echo "Built At (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo ""
+            echo "[APK]"
+            echo "File: ${APK_NAME}"
+            echo "Size (bytes): ${APK_SIZE}"
+            echo "Signature: ${APK_VERIFY_STATUS} (v1+v2+v3)"
+            echo "SHA-256: ${APK_SHA256}"
+            echo ""
+            echo "[AAB]"
+            echo "File: ${AAB_NAME}"
+            echo "Status: ${AAB_STATUS}"
+            echo "Size (bytes): ${AAB_SIZE}"
+            echo "Signature: ${AAB_VERIFY_STATUS}"
+            echo "SHA-256: ${AAB_SHA256}"
+            echo ""
+            echo "[SIGNING KEY]"
+            echo "Keystore File: release.keystore"
+            echo "Keystore Mode: $([ -f ../.using_existing_keystore ] && echo 'EXISTING (update-compatible)' || echo 'NEW (first install)')"
+            echo "Key Alias: ${KS_KEY_ALIAS:-myalias}"
+            echo "Certificate SHA-256: ${CERT_SHA256:-UNKNOWN}"
+            echo "Note: Reuse release.keystore for future versions so v1 -> v2 updates install cleanly."
+            echo "=========================================="
+          } > ../build-output/build-info.txt
+
+      - name: Verify Generated Artifacts
+        run: |
+          ls -la build-output/
+          if [ ! -f "build-output/My-AI-App-v1.0.0.apk" ]; then
+            echo "Error: Signed APK build-output/My-AI-App-v1.0.0.apk was not generated."
+            exit 1
+          fi
+          if ls build-output/*-aligned.apk >/dev/null 2>&1; then
+            echo "Error: Unexpected unsigned intermediate aligned APK found in build-output/."
+            exit 1
+          fi
+          rm -f build-output/*.idsig
+
+      - name: Upload Artifacts to GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-artifacts
+          path: build-output/
+          if-no-files-found: error
